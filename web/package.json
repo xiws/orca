@@ -1,0 +1,35 @@
+{
+  "name": "orca-copilotkit-demo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "CopilotKit v2 demo (React SPA + Node runtime + Go runtime reference)",
+  "scripts": {
+    "dev": "concurrently -k -n runtime,web -c blue,green \"npm run dev:runtime\" \"npm run dev:web\"",
+    "dev:runtime": "tsx watch server/index.ts",
+    "dev:web": "vite",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "start:runtime": "tsx server/index.ts",
+    "preview": "vite preview",
+    "go:runtime": "cd .. && go run ./web/runtime-go"
+  },
+  "dependencies": {
+    "@copilotkit/react-core": "1.93.0",
+    "@copilotkit/runtime": "1.93.0",
+    "dotenv": "^18.0.10",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "tsx": "^4.23.16",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4"
+  }
+}
