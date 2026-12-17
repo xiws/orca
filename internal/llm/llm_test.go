@@ -2,6 +2,7 @@ package llm_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,9 @@ import (
 	"github.com/xiws/orca/internal/llm"
 	"github.com/xiws/orca/internal/llm/openai"
 	"github.com/xiws/orca/internal/settings"
+	"github.com/xiws/orca/internal/tools"
+	"github.com/xiws/orca/internal/tools/bash"
+	"github.com/xiws/orca/internal/tools/registry"
 )
 
 func TestErrorFormat(t *testing.T) {
@@ -72,7 +76,7 @@ var (
 )
 
 // TestRealOrnithHello 使用仓库 .orca/models.json 中配置的 ornith-1.5:9b
-// 真实调用本地 Ollama，验证模型能返回 hello。
+// 真实调用本地 Ollama，验证模型能调用 bash 工具执行 echo hello。
 func TestRealOrnithHello(t *testing.T) {
 	s, err := settings.Load(settings.Options{
 		Paths: []string{filepath.Join("..", "..", ".orca")},
@@ -93,20 +97,70 @@ func TestRealOrnithHello(t *testing.T) {
 		t.Fatalf("new client: %v", err)
 	}
 
+	bashTool, err := bash.New(bash.Config{Root: t.TempDir()})
+	if err != nil {
+		t.Fatalf("new bash tool: %v", err)
+	}
+	reg, err := registry.New(bashTool)
+	if err != nil {
+		t.Fatalf("new registry: %v", err)
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
 	resp, err := client.Chat(ctx, llm.Request{
 		Messages: []llm.Message{
-			{Role: llm.RoleUser, Content: "只回复 hello，不要输出其他内容。"},
+			{Role: llm.RoleUser, Content: "请使用 bash 工具执行命令 echo hello，然后告诉我执行结果。"},
 		},
+		Tools:      reg.Definitions(),
+		ToolChoice: llm.ToolChoice{Mode: llm.ToolChoiceRequired},
 	})
 	if err != nil {
 		t.Fatalf("chat with %s: %v", client.Model(), err)
 	}
-	t.Logf("content=%q reasoning=%q finish=%q usage=%+v",
-		resp.Message.Content, resp.Message.Reasoning, resp.FinishReason, resp.Usage)
-	if !strings.Contains(strings.ToLower(resp.Message.Content), "hello") {
-		t.Fatalf("content = %q, want it to contain hello", resp.Message.Content)
+	t.Logf("content=%q reasoning=%q finish=%q usage=%+v toolCalls=%+v",
+		resp.Message.Content, resp.Message.Reasoning, resp.FinishReason, resp.Usage, resp.Message.ToolCalls)
+
+	var bashCall *llm.ToolCall
+	for i := range resp.Message.ToolCalls {
+		tc := &resp.Message.ToolCalls[i]
+		if tc.Name == bash.ToolName {
+			bashCall = tc
+			break
+		}
+	}
+	if bashCall == nil {
+		t.Fatalf("tool calls = %+v, want a bash tool call", resp.Message.ToolCalls)
+	}
+
+	var args struct {
+		Command string `json:"command"`
+	}
+	if err := json.Unmarshal(bashCall.Arguments, &args); err != nil {
+		t.Fatalf("unmarshal bash arguments %s: %v", bashCall.Arguments, err)
+	}
+	if !strings.Contains(args.Command, "echo hello") {
+		t.Fatalf("bash command = %q, want it to contain echo hello", args.Command)
+	}
+
+	result, err := reg.Execute(ctx, tools.Call{
+		ID:        bashCall.ID,
+		Name:      bashCall.Name,
+		Arguments: bashCall.Arguments,
+	})
+	if err != nil {
+		t.Fatalf("execute bash tool: %v", err)
+	}
+	t.Logf("result content=%q data=%+v isError=%v", result.Content, result.Data, result.IsError)
+	if result.IsError {
+		t.Fatalf("bash tool failed: %s", result.Content)
+	}
+	data, ok := result.Data.(bash.Data)
+	if !ok {
+		t.Fatalf("result data type = %T, want bash.Data", result.Data)
+	}
+	if strings.TrimSpace(data.Stdout) != "hello" {
+		t.Fatalf("stdout = %q, want hello", data.Stdout)
 	}
 }
